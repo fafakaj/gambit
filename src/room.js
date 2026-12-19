@@ -1,3 +1,4 @@
+import { Relay } from './relay.js'
 import { Peer } from 'peerjs'
 
 // One host, one reserved guest seat. On reconnect the host sends a fresh snapshot.
@@ -6,7 +7,77 @@ export class Room {
     this.session = session
     this.status = status
     this.receive = receive
-    this.open()
+    if (session.relay) this.fallback()
+    else {
+      this.armFallback()
+      try {
+        this.open()
+      } catch {
+        this.fallback()
+      }
+    }
+  }
+
+  armFallback() {
+    clearTimeout(this.fallbackTimer)
+    this.fallbackTimer = setTimeout(() => this.fallback(), this.session.role === 'host' ? 1600 : 4000)
+  }
+
+  fallback() {
+    if (this.closed || this.channel?.open || this.relay) return
+    const host = this.session.role === 'host'
+    if (!host) this.stopDirect()
+    if (!host || this.session.token) this.status('relay')
+    const greet = () => {
+      if (!this.relay || this.closed) return
+      if (host && !this.session.token) this.status('waiting')
+      this.relay.send(host ? 'ready' : 'hello')
+    }
+    this.relay = new Relay(this.session, (p) => this.onRelay(p), greet)
+    this.pulse = setInterval(() => {
+      if (this.last && Date.now() - this.last > 20000) {
+        this.last = 0
+        this.status('relay')
+      }
+      if (!host || (this.session.token && !this.last)) greet()
+    }, 5000)
+    this.slow = setTimeout(() => {
+      if (!this.last && (!host || (!this.relay?.active.size && !this.peer?.open))) this.status('slow')
+    }, 12000)
+  }
+
+  onRelay(p) {
+    if (!this.relay || this.channel?.open) return
+    const host = this.session.role === 'host'
+    if (!host && p.type === 'ready') return this.relay.send('hello')
+    if (!p.token || (this.session.token && p.token !== this.session.token)) {
+      if (host && p.type === 'hello') this.relay.send('busy', null, p.token)
+      return
+    }
+    if (!host && p.type === 'busy') return this.receive({ type: 'busy' })
+    if (host && p.type === 'hello') {
+      this.session.token = p.token
+      this.relay.send('ack')
+    } else if (p.type === 'message') {
+      if (this.last && p.source === this.remote) this.receive(p.data)
+      return
+    } else if (host || p.type !== 'ack') return
+    const fresh = !this.last || this.remote !== p.source
+    this.last = Date.now()
+    this.remote = p.source
+    if (fresh) {
+      this.session.relay = true
+      this.stopDirect()
+      this.status('connected')
+    }
+  }
+
+  stopRelay() {
+    clearTimeout(this.fallbackTimer)
+    clearTimeout(this.slow)
+    clearInterval(this.pulse)
+    this.relay?.close()
+    this.relay = null
   }
 
   open() {
@@ -73,6 +144,7 @@ export class Room {
       this.channel = c
       previous?.close()
       clearTimeout(this.timer)
+      this.stopRelay()
       this.status('connected')
     })
     c.on('data', (data) => {
@@ -82,6 +154,7 @@ export class Room {
       clearTimeout(timeout)
       if (c === this.channel) {
         this.channel = null
+        this.armFallback()
         this.retry()
       }
     }
@@ -92,7 +165,7 @@ export class Room {
   retry() {
     if (!this.peer) return
     clearTimeout(this.timer)
-    if (!this.channel?.open) this.status('reconnecting')
+    if (!this.channel?.open && !this.relay?.active.size) this.status('reconnecting')
     this.timer = setTimeout(() => {
       if (!this.peer) return
       if (this.peer.destroyed) this.open()
@@ -106,10 +179,17 @@ export class Room {
   }
 
   send(data) {
-    if (this.channel?.open) this.channel.send(data)
+    if (this.session.relay) this.relay?.send('message', data)
+    else if (this.channel?.open) this.channel.send(data)
   }
 
   close() {
+    this.closed = true
+    this.stopRelay()
+    this.stopDirect()
+  }
+
+  stopDirect() {
     const peer = this.peer
     this.peer = null
     this.channel = null

@@ -8,6 +8,15 @@ async function open(url, mobile = false) {
   const page = await browser.newPage(
     mobile ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : {},
   )
+  if (process.env.RELAY_ONLY) {
+    await page.addInitScript(() => {
+      window.RTCPeerConnection = class extends RTCPeerConnection {
+        constructor(options) {
+          super({ ...options, iceTransportPolicy: 'relay', iceServers: [] })
+        }
+      }
+    })
+  }
   page.setDefaultTimeout(18000)
   page.on('pageerror', (err) => errors.push(err.message))
   await page.goto(url)
@@ -77,6 +86,12 @@ try {
   await btn(guest, 'join')
   await heading(guest, 'Ход соперника')
   await heading(host, 'Ваш ход')
+  if (process.env.RELAY_ONLY) {
+    for (const page of [host, guest])
+      assert.ok(
+        await page.evaluate(() => JSON.parse(sessionStorage.getItem('gambit.game')).session.relay),
+      )
+  }
   console.log('Connected both players')
   await move(guest, 'e7e5', true)
   assert.equal(await guest.locator('.history button').count(), 0)
