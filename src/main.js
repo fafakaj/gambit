@@ -35,7 +35,7 @@ function clearPending() {
   pending = null
 }
 
-// The host checks both the round and ply, so a retried move cannot apply twice.
+// The server checks both the round and ply, so a retried move cannot apply twice.
 function sendMove(packet) {
   clearTimeout(pending.timer)
   room.send(packet)
@@ -116,10 +116,10 @@ $('help').onclick = () =>
   dialog(
     'Как играть',
     `
-  <p>Выберите время и цвет. Нажмите «Создать ссылку» и отправьте её другу. Оставьте вкладку открытой. Часы пойдут, когда друг присоединится.</p>
+  <p>Выберите время и цвет. Нажмите «Создать ссылку» и отправьте её другу. Часы пойдут, когда друг присоединится.</p>
   <p>В режиме «За доской» оба игрока ходят на одном устройстве. Чтобы сразу начать такую партию с выбранным временем, сделайте ход на стартовой доске.</p>
   <p>Перетащите фигуру или нажмите на неё и на нужное поле. С клавиатуры используйте стрелки и Enter. Историю можно листать кнопками под ходами.</p>
-  <p>Держите игру на экране. Браузер может приостановить свёрнутую вкладку. При возвращении игра сверит позицию. Часы продолжают идти.</p>`,
+  <p>За ходами и временем следит сервер. Можно свернуть игру. Часы продолжат идти. Для нескольких партий откройте отдельные вкладки. Не закрывайте их до конца игры.</p>`,
   )
 function preferences() {
   for (const key of ['coords', 'hints'])
@@ -174,10 +174,7 @@ function connect() {
       status = next
       if (!pending?.before) clearPending()
       if (status === 'connected' && pending?.before) sendMove(pending.packet)
-      if (status === 'connected' && session.role === 'host') {
-        match.start()
-        publish()
-      }
+
       render()
     },
     (data) => {
@@ -196,86 +193,69 @@ function start() {
     match.start()
     render()
   } else {
-    session = { role: 'host', color, id: crypto.randomUUID(), round: 1 }
+    session = {
+      role: 'host',
+      color,
+      id: crypto.randomUUID(),
+      round: 1,
+      seconds,
+      increment: inc,
+      server: 1,
+      token: crypto.randomUUID(),
+    }
     connect()
   }
 }
 
 function receive(data) {
-  if (session.role === 'guest') {
-    if (data.type === 'busy') {
-      home()
-      toast('Оба места уже заняты')
-      return
-    }
-    if (data.type === 'again' && match.result) return again(true)
-    if (data.type !== 'state' || !['w', 'b'].includes(data.color)) return
-    const awaiting = pending?.before
-    const ply = awaiting?.moves.length ?? match.moves.length
-    const incoming = data.state?.moves?.length
-    if (data.round < session.round || (data.round === session.round && incoming < ply)) return
-    if (
-      awaiting &&
-      data.round === session.round &&
-      incoming === ply &&
-      !data.state?.result &&
-      data.replyTo !== pending.packet.id &&
-      data.protocol === 2
-    )
-      return
-    const previousLength = match.moves.length
-    let next
-    try {
-      next = restore(data.state, match)
-    } catch {
-      return
-    }
-    // Anchor the host clock to local wall time to accommodate different device clocks.
-    if (next.since !== null && Number.isSafeInteger(data.now)) next.since += Date.now() - data.now
-    if (session.color !== data.color || data.round !== session.round) {
-      flipped = data.color === 'b'
-      review = rematch = null
-    }
-    const moved = next.moves.length > previousLength
-    if (awaiting && next.moves[ply] !== pending.packet.action.move)
-      toast('Ход не подтверждён. Позиция обновлена.')
-    session.color = data.color
-    session.round = data.round
-    match = next
-    clearPending()
-    if (moved) playSound()
-    if (match.result) $('modal').close()
-    render()
+  const errors = {
+    busy: 'Оба места уже заняты',
+    missing: 'Партия не найдена. Проверьте ссылку.',
+    invalid: 'Ошибка создания партии',
+    full: 'Все игровые комнаты заняты',
+    replaced: 'Партия открыта в другой вкладке',
+  }
+  if (Object.hasOwn(errors, data.type)) {
+    home()
+    toast(errors[data.type])
     return
   }
-  if (data.type === 'sync') return publish()
-  if (data.type === 'action') {
-    if (data.ply === match.moves.length && data.round === session.round) {
-      change(opposite(session.color), data.action, data.id)
-    } else publish(data.id)
+  if (data.type !== 'state' || !['w', 'b'].includes(data.color)) return
+  const awaiting = pending?.before
+  const ply = awaiting?.moves.length ?? match.moves.length
+  const incoming = data.state?.moves?.length
+  if (data.round < session.round) return
+  if (
+    awaiting &&
+    data.round === session.round &&
+    incoming === ply &&
+    !data.state?.result &&
+    data.replyTo !== pending.packet.id
+  )
+    return
+  const previousLength = match.moves.length
+  let next
+  try {
+    next = restore(data.state, match)
+  } catch {
     return
   }
-  if (data.type === 'leave' && !match.result) change(opposite(session.color), { type: 'resign' })
-  if (data.type === 'again' && match.result) again(true)
-}
-
-function publish(replyTo = null) {
-  if (session.role === 'host')
-    room.send({
-      type: 'state',
-      protocol: 2,
-      replyTo,
-      state: match.snapshot(),
-      now: Date.now(),
-      color: opposite(session.color),
-      round: session.round,
-    })
-}
-
-function change(color, request, replyTo) {
-  if (match.act(color, request) && request.type === 'move') playSound()
+  // Anchor the server clock to local wall time to accommodate different device clocks.
+  if (next.since !== null && Number.isSafeInteger(data.now)) next.since += Date.now() - data.now
+  if (session.color !== data.color || data.round !== session.round) {
+    flipped = data.color === 'b'
+    review = rematch = null
+  }
+  const moved = next.moves.length > previousLength
+  if (awaiting && next.moves[ply] !== pending.packet.action.move)
+    toast('Ход не подтверждён. Позиция обновлена.')
+  session.color = data.color
+  session.round = data.round
+  match = next
+  rematch = data.rematch
+  clearPending()
+  if (moved) playSound()
   if (match.result) $('modal').close()
-  publish(replyTo)
   render()
 }
 
@@ -286,7 +266,7 @@ function action(request) {
     match = new Match(seconds, inc)
     session = { role: 'local', color: flipped ? 'b' : 'w' }
   }
-  if (session.role === 'guest') {
+  if (session.role !== 'local') {
     if (status !== 'connected' || pending) return
     const packet = {
       type: 'action',
@@ -307,23 +287,17 @@ function action(request) {
     return
   }
   const respond = ['accept', 'decline'].includes(request.type)
-  const color =
-    session.role === 'local' ? (respond ? opposite(match.offer) : match.chess.turn()) : session.color
-  change(color, request)
+  const color = respond ? opposite(match.offer) : match.chess.turn()
+  if (match.act(color, request) && request.type === 'move') playSound()
+  render()
 }
 
-function again(remote = false) {
+function again() {
   if (!match.result || pending) return
   if (session.role !== 'local') {
-    if (status !== 'connected') return toast('Ждём подключения соперника')
-    if (!remote && rematch === 'sent') return
-    if (!remote) room.send({ type: 'again' })
-    if (rematch !== (remote ? 'sent' : 'received')) {
-      rematch = remote ? 'received' : 'sent'
-      render()
-      return
-    }
-    if (session.role === 'guest') return
+    if (status !== 'connected') return toast('Нет соединения с сервером')
+    if (rematch !== 'sent') room.send({ type: 'again', round: session.round })
+    return
   }
   session.color = opposite(session.color)
   session.round = (session.round || 0) + 1
@@ -331,7 +305,6 @@ function again(remote = false) {
   rematch = review = null
   match = new Match(match.seconds, match.increment)
   match.start()
-  publish()
   render()
 }
 
@@ -356,15 +329,14 @@ function clocks() {
 }
 setInterval(() => {
   if (!session || match.since === null || match.result) return
-  if (session.role !== 'guest' && match.expire()) {
+  if (session.role === 'local' && match.expire()) {
     $('modal').close()
-    publish()
     render()
   } else clocks()
 }, 150)
 
 function link() {
-  return location.origin + location.pathname + '#game=' + session.id
+  return location.origin + location.pathname + '?v=2#game=' + session.id
 }
 function lobby() {
   if (!session)
@@ -375,26 +347,20 @@ function lobby() {
       button('join', icon('Swords') + 'Присоединиться', 'primary') +
       button('leave', 'Новая партия', 'secondary')
     )
-  const waiting = session.role === 'host' && !session.token
+  const waiting = session.role === 'host' && status === 'waiting'
   const ready = status === 'waiting'
   const slow = status === 'slow'
   return (
     '<h1>' +
     icon('Globe') +
-    (ready
-      ? 'Ждём соперника'
-      : slow
-        ? 'Нет связи'
-        : status === 'relay'
-          ? 'Пробуем через сервер…'
-          : 'Подключение…') +
+    (ready ? 'Ждём соперника' : slow ? 'Нет связи' : 'Подключение…') +
     '</h1>' +
     (waiting
-      ? `<p>Вы играете за ${session.color === 'w' ? 'розовых' : 'чёрных'}. Время — ${timeLabel(match.seconds, match.increment)}. Отправьте ссылку другу и оставьте вкладку открытой.</p>
+      ? `<p>Вы играете за ${session.color === 'w' ? 'розовых' : 'чёрных'}. Время — ${timeLabel(match.seconds, match.increment)}. Отправьте ссылку другу. Игру можно свернуть.</p>
       <input id="url" aria-label="Ссылка на партию" readonly value="${link()}">${button('copy', icon('Copy') + 'Скопировать ссылку', 'primary')}`
-      : '<p>Проверьте, что у создателя партии открыта вкладка с игрой.</p>') +
+      : '<p>Подключаемся к игровому серверу.</p>') +
     (slow
-      ? '<p>Откройте обе вкладки и проверьте ссылку. Если сеть блокирует подключение, смените Wi-Fi на мобильный интернет. Попытки продолжаются.</p>' +
+      ? '<p>Проверьте соединение и ссылку. Если сеть блокирует подключение, смените Wi-Fi на мобильный интернет. Попытки продолжаются.</p>' +
         button('retry', 'Повторить', 'secondary')
       : '') +
     (status === 'reconnecting' ? '<p>Связь прервалась. Повторяем попытку…</p>' : '') +
@@ -479,7 +445,7 @@ $('panel').onclick = async (e) => {
     case 'retry':
       return location.reload()
     case 'join':
-      session = { role: 'guest', id: invitation, token: crypto.randomUUID() }
+      session = { role: 'guest', id: invitation, token: crypto.randomUUID(), server: 1 }
       return connect()
     case 'copy':
       try {
@@ -508,17 +474,14 @@ $('panel').onclick = async (e) => {
         () => action({ type: 'resign' }),
       )
     case 'leave':
+      if (session?.role === 'host' && match.since === null) room?.send({ type: 'cancel' })
       if (!session || match.result || match.since === null) return home()
       return dialog(
         'Выйти из партии?',
         '<p>Текущая партия завершится.</p>' + button('yes', 'Выйти', 'primary'),
         () => {
-          if (session.role === 'host') change(session.color, { type: 'resign' })
-          else if (session.role === 'guest') room.send({ type: 'leave' })
-          const old = room
-          room = null
+          room?.send({ type: 'leave', round: session.round })
           home()
-          setTimeout(() => old?.close(), 350)
         },
       )
   }
@@ -529,6 +492,7 @@ function init() {
     const saved = JSON.parse(sessionStorage.getItem('gambit.game'))
     if (
       saved &&
+      (saved.session.role === 'local' || saved.session.server === 1) &&
       (invitation
         ? saved.session.role === 'guest' && saved.session.id === invitation
         : saved.session.role !== 'guest')
@@ -548,12 +512,7 @@ function wake() {
   if (!room || document.hidden || Date.now() - lastWake < 300) return
   lastWake = Date.now()
   room.wake()
-  if (status !== 'connected') return
-  if (session.role === 'host') {
-    if (match.expire()) render()
-    publish()
-  } else if (pending?.before) sendMove(pending.packet)
-  else room.send({ type: 'sync' })
+  if (status === 'connected' && pending?.before) sendMove(pending.packet)
 }
 document.addEventListener('visibilitychange', wake)
 document.addEventListener('resume', wake)

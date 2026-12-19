@@ -8,15 +8,6 @@ async function open(url, mobile = false) {
   const page = await browser.newPage(
     mobile ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : {},
   )
-  if (process.env.RELAY_ONLY) {
-    await page.addInitScript(() => {
-      window.RTCPeerConnection = class extends RTCPeerConnection {
-        constructor(options) {
-          super({ ...options, iceTransportPolicy: 'relay', iceServers: [] })
-        }
-      }
-    })
-  }
   page.setDefaultTimeout(18000)
   page.on('pageerror', (err) => errors.push(err.message))
   await page.goto(url)
@@ -86,18 +77,12 @@ try {
   await btn(guest, 'join')
   await heading(guest, 'Ход соперника')
   await heading(host, 'Ваш ход')
-  if (process.env.RELAY_ONLY) {
-    for (const page of [host, guest])
-      assert.ok(
-        await page.evaluate(() => JSON.parse(sessionStorage.getItem('gambit.game')).session.relay),
-      )
-  }
   console.log('Connected both players')
   await move(guest, 'e7e5', true)
   assert.equal(await guest.locator('.history button').count(), 0)
   const lossMs = Number(process.env.LOSS_MS) || (process.env.DROP_STATE ? 400 : 0)
   if (lossMs) {
-    // Simulate a temporary outage on both relay paths after the host moves.
+    // Simulate a temporary outage on the WebSocket after the host moves.
     await host.evaluate((duration) => {
       const original = WebSocket.prototype.send
       let until = 0
@@ -119,15 +104,22 @@ try {
       .locator('.piece.w')
       .waitFor({ timeout: lossMs + 4500 })
   await heading(guest, 'Ваш ход')
+  // No code may run in the creator's page while the guest move is confirmed.
+  const cdp = await host.context().newCDPSession(host)
+  await cdp.send('Debugger.enable')
+  const paused = new Promise((r) => cdp.once('Debugger.paused', r))
+  await cdp.send('Debugger.pause')
+  host.evaluate(() => Date.now()).catch(() => {})
+  await paused
   // Hold outgoing packets without slowing down the UI. Measure from the second tap.
   await guest.evaluate(
     (delay) => {
-      for (const transport of [RTCDataChannel, WebSocket]) {
-        const original = transport.prototype.send
-        transport.prototype.send = function (data) {
+      {
+        const original = WebSocket.prototype.send
+        WebSocket.prototype.send = function (data) {
           if (!delay) return original.call(this, data)
           setTimeout(() => {
-            if (this.readyState === 'open' || this.readyState === 1) original.call(this, data)
+            if (this.readyState === 1) original.call(this, data)
           }, delay)
         }
       }
@@ -154,10 +146,16 @@ try {
   const elapsed = await guest.evaluate(() => Math.round(window.elapsed))
   console.log('Guest tap to board update:', elapsed, 'ms')
   if (process.env.GUEST_DELAY) assert.ok(elapsed < 250, 'Guest waited for a network round trip')
+  try {
+    await guest.waitForFunction(
+      () => JSON.parse(sessionStorage.getItem('gambit.game')).state.moves.length === 2,
+    )
+    console.log('Server acknowledged guest move while creator was suspended')
+  } finally {
+    await cdp.send('Debugger.resume')
+    await cdp.detach()
+  }
   await heading(host, 'Ваш ход')
-  await guest.waitForFunction(
-    () => JSON.parse(sessionStorage.getItem('gambit.game')).state.moves.length === 2,
-  )
   assert.deepEqual(
     await host.evaluate(() => JSON.parse(sessionStorage.getItem('gambit.game')).state.moves),
     ['e2e4', 'e7e5'],

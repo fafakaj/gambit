@@ -1,0 +1,7 @@
+[Unit]
+Description=Renew IP certificate for Gambit
+After=network-online.target nginx.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/gambit-certbot/bin/certbot renew --cert-name gambit --quiet --no-random-sleep-on-renew --deploy-hook "/usr/bin/systemctl reload nginx"

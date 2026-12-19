@@ -3,18 +3,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --port 4179 --strictPort",
     "build": "vite build --base=./ && node scripts/notices.js",
     "preview": "vite preview",
     "test": "node --test test/*.test.js",
-    "test:browser": "node test/browser.js"
+    "test:browser": "node test/browser.js",
+    "server": "node server/index.js"
   },
   "dependencies": {
     "@fontsource-variable/manrope": "^5.3.2",
     "chess.js": "^1.4.0",
     "lucide": "^1.94.0",
-    "paho-mqtt": "^1.1.0",
-    "peerjs": "^1.5.5"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "playwright": "^1.66.1",

@@ -1,0 +1,29 @@
+[Unit]
+Description=Gambit chess service
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=gambit
+StateDirectoryMode=0700
+WorkingDirectory=/opt/gambit
+ExecStart=/usr/bin/node server/index.js
+Environment=NODE_ENV=production
+Environment=GAME_ORIGIN=https://fafakaj.github.io
+Environment=GAME_DIR=/var/lib/gambit
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+MemoryMax=256M
+CPUQuota=50%
+TasksMax=32
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
