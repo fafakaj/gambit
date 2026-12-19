@@ -95,25 +95,29 @@ try {
   console.log('Connected both players')
   await move(guest, 'e7e5', true)
   assert.equal(await guest.locator('.history button').count(), 0)
-  if (process.env.DROP_STATE) {
-    // Drop the first relay update on both paths after the host moves.
-    await host.evaluate(() => {
+  const lossMs = Number(process.env.LOSS_MS) || (process.env.DROP_STATE ? 400 : 0)
+  if (lossMs) {
+    // Simulate a temporary outage on both relay paths after the host moves.
+    await host.evaluate((duration) => {
       const original = WebSocket.prototype.send
       let until = 0
       document.addEventListener(
         'pointerdown',
         (e) => {
-          if (e.target.closest('[data-square="e4"]')) until = performance.now() + 400
+          if (e.target.closest('[data-square="e4"]')) until = performance.now() + duration
         },
         true,
       )
       WebSocket.prototype.send = function (data) {
         if (performance.now() >= until) original.call(this, data)
       }
-    })
+    }, lossMs)
   }
   await move(host, 'e2e4')
-  if (process.env.DROP_STATE) await square(guest, 'e4').locator('.piece.w').waitFor({ timeout: 5000 })
+  if (lossMs)
+    await square(guest, 'e4')
+      .locator('.piece.w')
+      .waitFor({ timeout: lossMs + 4500 })
   await heading(guest, 'Ваш ход')
   // Hold outgoing packets without slowing down the UI. Measure from the second tap.
   await guest.evaluate(
@@ -161,6 +165,13 @@ try {
   await guest.reload()
   await guest.locator('.game-info').filter({ hasText: 'Онлайн' }).waitFor()
   await square(guest, 'e5').locator('.piece.b').waitFor()
+  // A restored tab must fetch a fresh host snapshot even without another move.
+  await guest.evaluate(() => {
+    document.querySelector('.game-info').dataset.stale = 'true'
+    document.dispatchEvent(new Event('resume'))
+  })
+  await guest.locator('.game-info[data-stale]').waitFor({ state: 'detached', timeout: 5000 })
+  assert.equal(await guest.locator('.history button').count(), 2)
   await move(host, 'g1f3')
   await heading(guest, 'Ваш ход')
   console.log('Two-way moves, touch, turn restrictions and guest reconnect passed')

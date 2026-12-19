@@ -29,15 +29,15 @@ let session,
   rematch = null
 let pending = null
 
-function clearPending(rollback = false) {
+function clearPending() {
   if (!pending) return
   clearTimeout(pending.timer)
-  if (rollback && pending.before) match = restore(pending.before)
   pending = null
 }
 
 // The host checks both the round and ply, so a retried move cannot apply twice.
 function sendMove(packet) {
+  clearTimeout(pending.timer)
   room.send(packet)
   pending.timer = setTimeout(() => {
     if (pending?.packet === packet && status === 'connected') sendMove(packet)
@@ -119,7 +119,7 @@ $('help').onclick = () =>
   <p>Выберите время и цвет. Нажмите «Создать ссылку» и отправьте её другу. Оставьте вкладку открытой. Часы пойдут, когда друг присоединится.</p>
   <p>В режиме «За доской» оба игрока ходят на одном устройстве. Чтобы сразу начать такую партию с выбранным временем, сделайте ход на стартовой доске.</p>
   <p>Перетащите фигуру или нажмите на неё и на нужное поле. С клавиатуры используйте стрелки и Enter. Историю можно листать кнопками под ходами.</p>
-  <p>Если прямая связь недоступна, игра попробует передавать зашифрованные ходы через резервные серверы.</p>`,
+  <p>Держите игру на экране. Браузер может приостановить свёрнутую вкладку. При возвращении игра сверит позицию. Часы продолжают идти.</p>`,
   )
 function preferences() {
   for (const key of ['coords', 'hints'])
@@ -172,7 +172,8 @@ function connect() {
     (next) => {
       if (currentSession !== session) return
       status = next
-      clearPending(true)
+      if (!pending?.before) clearPending()
+      if (status === 'connected' && pending?.before) sendMove(pending.packet)
       if (status === 'connected' && session.role === 'host') {
         match.start()
         publish()
@@ -247,6 +248,7 @@ function receive(data) {
     render()
     return
   }
+  if (data.type === 'sync') return publish()
   if (data.type === 'action') {
     if (data.ply === match.moves.length && data.round === session.round) {
       change(opposite(session.color), data.action, data.id)
@@ -541,6 +543,21 @@ function init() {
   }
   render()
 }
+let lastWake = 0
+function wake() {
+  if (!room || document.hidden || Date.now() - lastWake < 300) return
+  lastWake = Date.now()
+  room.wake()
+  if (status !== 'connected') return
+  if (session.role === 'host') {
+    if (match.expire()) render()
+    publish()
+  } else if (pending?.before) sendMove(pending.packet)
+  else room.send({ type: 'sync' })
+}
+document.addEventListener('visibilitychange', wake)
+document.addEventListener('resume', wake)
+window.addEventListener('online', wake)
 window.addEventListener('hashchange', () => location.reload())
 window.addEventListener('pagehide', () => room?.close())
 window.addEventListener('pageshow', (e) => {

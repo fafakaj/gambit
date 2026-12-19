@@ -35,6 +35,7 @@ export class Room {
       if (host && !this.session.token) this.status('waiting')
       this.relay.send(host ? 'ready' : 'hello')
     }
+    this.greet = greet
     this.relay = new Relay(this.session, (p) => this.onRelay(p), greet)
     this.pulse = setInterval(() => {
       if (this.last && Date.now() - this.last > 20000) {
@@ -65,6 +66,7 @@ export class Room {
       return
     } else if (p.type === 'message') {
       if (!this.last || p.source !== this.remote) return
+      this.last = Date.now()
       if (!host && p.data?.type === 'state' && Number.isSafeInteger(p.data.seq)) {
         // Two independent relay paths can deliver snapshots in different orders.
         this.relay.send('received', p.data.seq)
@@ -85,7 +87,15 @@ export class Room {
     }
   }
 
+  wake() {
+    // Background tabs can miss both a snapshot and all regular heartbeats.
+    if (this.closed) return
+    this.greet?.()
+    if (this.peer?.disconnected && !this.peer.destroyed) this.retry()
+  }
+
   stopRelay() {
+    this.greet = null
     clearTimeout(this.resend)
     clearTimeout(this.fallbackTimer)
     clearTimeout(this.slow)
@@ -203,7 +213,8 @@ export class Room {
     const deliver = (attempt) => {
       if (!this.last || !this.relay || seq !== this.sent) return
       this.relay.send('message', { ...data, seq, now: Date.now() })
-      if (attempt < 4) this.resend = setTimeout(() => deliver(attempt + 1), 1000 * (attempt + 1))
+      // Keep just the latest position pending until acknowledged or disconnected.
+      this.resend = setTimeout(() => deliver(attempt + 1), attempt === 0 ? 900 : 2500)
     }
     deliver(0)
   }
