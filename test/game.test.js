@@ -101,3 +101,24 @@ test('reject inconsistent history and forged moves', () => {
   assert.equal(g.act('w', { type: 'move', move: 'e2e4q' }), false)
   assert.equal(g.act('w', { type: 'move', move: 'e2e4junk' }), false)
 })
+
+test('confirmed moves reuse the board, preserve captures and reject invalid updates', () => {
+  const g = new Match()
+  play(g, 'e2e4', 'd7d5')
+  const before = g.snapshot()
+  const chess = g.chess
+  const confirmed = restore(before, g)
+  assert.equal(confirmed.chess, chess)
+  const next = restore({ ...before, moves: [...before.moves, 'e4d5'] }, confirmed)
+  assert.equal(next.chess, chess)
+  assert.equal(next.details.at(-1).captured, 'p')
+  assert.deepEqual(
+    next.details.map((m) => m.san),
+    ['e4', 'd5', 'exd5'],
+  )
+  assert.throws(() => restore({ ...next.snapshot(), moves: [...next.moves, 'a1a8'] }, next))
+  assert.equal(next.chess.history().length, 3)
+  const rejected = restore(before, next)
+  assert.equal(rejected.chess.get('d5').color, 'b')
+  assert.equal(rejected.details.length, 2)
+})

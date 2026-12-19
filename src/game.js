@@ -20,14 +20,14 @@ function apply(chess, move) {
     !chess.moves({ square: from, verbose: true }).some((m) => m.to === to && m.promotion === promotion)
   )
     return false
-  chess.move({ from, to, promotion })
-  return true
+  return chess.move({ from, to, promotion })
 }
 
 export class Match {
   constructor(seconds = 0, increment = 0) {
     this.chess = new Chess()
     this.moves = []
+    this.details = []
     this.seconds = seconds
     this.increment = increment
     this.left = { w: seconds * 1000, b: seconds * 1000 }
@@ -83,7 +83,9 @@ export class Match {
       case 'move': {
         if (color !== this.chess.turn()) return false
         const remaining = this.time(color, now)
-        if (!apply(this.chess, action.move)) return false
+        const detail = apply(this.chess, action.move)
+        if (!detail) return false
+        this.details.push(detail)
         this.moves.push(action.move)
         if (this.offer !== color) this.offer = null
         this.left[color] = remaining + this.increment * 1000
@@ -103,7 +105,8 @@ export class Match {
   }
 }
 
-export function restore(state) {
+// Reuse a verified prefix only for a confirmation or a single new move.
+export function restore(state, current = null) {
   const { seconds, increment, left, since, result, offer, moves } = state
   const number = (n) => Number.isSafeInteger(n) && n >= 0
   if (
@@ -117,9 +120,17 @@ export function restore(state) {
     moves.length > 12000
   )
     throw Error('Invalid state')
-  const match = new Match(seconds, increment)
-  for (const move of moves) {
-    if (!apply(match.chess, move)) throw Error('Invalid move')
+  const reuse =
+    current &&
+    current.seconds === seconds &&
+    current.increment === increment &&
+    moves.length <= current.moves.length + 1 &&
+    current.moves.every((m, i) => moves[i] === m)
+  const match = reuse ? current : new Match(seconds, increment)
+  for (const move of moves.slice(match.moves.length)) {
+    const detail = apply(match.chess, move)
+    if (!detail) throw Error('Invalid move')
+    match.details.push(detail)
   }
   Object.assign(match, { moves: [...moves], left: { ...left }, since, result, offer })
   return match

@@ -7,6 +7,8 @@ export class Room {
     this.session = session
     this.status = status
     this.receive = receive
+    this.sent = 0
+    this.received = 0
     if (session.relay) this.fallback()
     else {
       this.armFallback()
@@ -58,12 +60,23 @@ export class Room {
     if (host && p.type === 'hello') {
       this.session.token = p.token
       this.relay.send('ack')
+    } else if (p.type === 'received' && host) {
+      if (p.source === this.remote && p.data === this.sent) clearTimeout(this.resend)
+      return
     } else if (p.type === 'message') {
-      if (this.last && p.source === this.remote) this.receive(p.data)
+      if (!this.last || p.source !== this.remote) return
+      if (!host && p.data?.type === 'state' && Number.isSafeInteger(p.data.seq)) {
+        // Two independent relay paths can deliver snapshots in different orders.
+        this.relay.send('received', p.data.seq)
+        if (p.data.seq <= this.received) return
+        this.received = p.data.seq
+      }
+      this.receive(p.data)
       return
     } else if (host || p.type !== 'ack') return
     const fresh = !this.last || this.remote !== p.source
     this.last = Date.now()
+    if (this.remote !== p.source) this.received = 0
     this.remote = p.source
     if (fresh) {
       this.session.relay = true
@@ -73,6 +86,7 @@ export class Room {
   }
 
   stopRelay() {
+    clearTimeout(this.resend)
     clearTimeout(this.fallbackTimer)
     clearTimeout(this.slow)
     clearInterval(this.pulse)
@@ -179,8 +193,19 @@ export class Room {
   }
 
   send(data) {
-    if (this.session.relay) this.relay?.send('message', data)
-    else if (this.channel?.open) this.channel.send(data)
+    if (!this.session.relay) {
+      if (this.channel?.open) this.channel.send(data)
+      return
+    }
+    if (data.type !== 'state') return this.relay?.send('message', data)
+    clearTimeout(this.resend)
+    const seq = ++this.sent
+    const deliver = (attempt) => {
+      if (!this.last || !this.relay || seq !== this.sent) return
+      this.relay.send('message', { ...data, seq, now: Date.now() })
+      if (attempt < 4) this.resend = setTimeout(() => deliver(attempt + 1), 1000 * (attempt + 1))
+    }
+    deliver(0)
   }
 
   close() {

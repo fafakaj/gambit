@@ -27,7 +27,22 @@ let session,
   flipped = false,
   review = null,
   rematch = null
-let pending = false
+let pending = null
+
+function clearPending(rollback = false) {
+  if (!pending) return
+  clearTimeout(pending.timer)
+  if (rollback && pending.before) match = restore(pending.before)
+  pending = null
+}
+
+// The host checks both the round and ply, so a retried move cannot apply twice.
+function sendMove(packet) {
+  room.send(packet)
+  pending.timer = setTimeout(() => {
+    if (pending?.packet === packet && status === 'connected') sendMove(packet)
+  }, 1500)
+}
 let sound = localStorage.getItem('gambit.sound') !== 'off'
 let audio
 const board = new Board(
@@ -132,7 +147,10 @@ $('settings').onclick = () => {
 
 function save() {
   if (session)
-    sessionStorage.setItem('gambit.game', JSON.stringify({ session, state: match.snapshot(), flipped }))
+    sessionStorage.setItem(
+      'gambit.game',
+      JSON.stringify({ session, state: pending?.before ?? match.snapshot(), flipped }),
+    )
 }
 function home() {
   room?.close()
@@ -142,7 +160,7 @@ function home() {
   history.replaceState(null, '', location.pathname)
   match = new Match()
   flipped = false
-  pending = false
+  clearPending()
   review = rematch = null
   render()
 }
@@ -154,7 +172,7 @@ function connect() {
     (next) => {
       if (currentSession !== session) return
       status = next
-      pending = false
+      clearPending(true)
       if (status === 'connected' && session.role === 'host') {
         match.start()
         publish()
@@ -191,9 +209,23 @@ function receive(data) {
     }
     if (data.type === 'again' && match.result) return again(true)
     if (data.type !== 'state' || !['w', 'b'].includes(data.color)) return
+    const awaiting = pending?.before
+    const ply = awaiting?.moves.length ?? match.moves.length
+    const incoming = data.state?.moves?.length
+    if (data.round < session.round || (data.round === session.round && incoming < ply)) return
+    if (
+      awaiting &&
+      data.round === session.round &&
+      incoming === ply &&
+      !data.state?.result &&
+      data.replyTo !== pending.packet.id &&
+      data.protocol === 2
+    )
+      return
+    const previousLength = match.moves.length
     let next
     try {
-      next = restore(data.state)
+      next = restore(data.state, match)
     } catch {
       return
     }
@@ -203,11 +235,13 @@ function receive(data) {
       flipped = data.color === 'b'
       review = rematch = null
     }
-    const moved = next.moves.length > match.moves.length
+    const moved = next.moves.length > previousLength
+    if (awaiting && next.moves[ply] !== pending.packet.action.move)
+      toast('Ход не подтверждён. Позиция обновлена.')
     session.color = data.color
     session.round = data.round
     match = next
-    pending = false
+    clearPending()
     if (moved) playSound()
     if (match.result) $('modal').close()
     render()
@@ -215,18 +249,20 @@ function receive(data) {
   }
   if (data.type === 'action') {
     if (data.ply === match.moves.length && data.round === session.round) {
-      change(opposite(session.color), data.action)
-    } else publish()
+      change(opposite(session.color), data.action, data.id)
+    } else publish(data.id)
     return
   }
   if (data.type === 'leave' && !match.result) change(opposite(session.color), { type: 'resign' })
   if (data.type === 'again' && match.result) again(true)
 }
 
-function publish() {
+function publish(replyTo = null) {
   if (session.role === 'host')
     room.send({
       type: 'state',
+      protocol: 2,
+      replyTo,
       state: match.snapshot(),
       now: Date.now(),
       color: opposite(session.color),
@@ -234,10 +270,10 @@ function publish() {
     })
 }
 
-function change(color, request) {
+function change(color, request, replyTo) {
   if (match.act(color, request) && request.type === 'move') playSound()
   if (match.result) $('modal').close()
-  publish()
+  publish(replyTo)
   render()
 }
 
@@ -250,8 +286,22 @@ function action(request) {
   }
   if (session.role === 'guest') {
     if (status !== 'connected' || pending) return
-    pending = true
-    room.send({ type: 'action', round: session.round, ply: match.moves.length, action: request })
+    const packet = {
+      type: 'action',
+      round: session.round,
+      ply: match.moves.length,
+      action: request,
+      id: crypto.randomUUID(),
+    }
+    if (request.type === 'move') {
+      pending = { packet, before: match.snapshot() }
+      sendMove(packet)
+      if (match.act(session.color, request)) playSound()
+      render()
+    } else {
+      pending = { packet }
+      room.send(packet)
+    }
     return
   }
   const respond = ['accept', 'decline'].includes(request.type)
@@ -261,7 +311,7 @@ function action(request) {
 }
 
 function again(remote = false) {
-  if (!match.result) return
+  if (!match.result || pending) return
   if (session.role !== 'local') {
     if (status !== 'connected') return toast('Ждём подключения соперника')
     if (!remote && rematch === 'sent') return
@@ -358,23 +408,31 @@ function render() {
   const enabled =
     !inLobby &&
     !match.result &&
+    !pending?.before &&
     review === null &&
     (!online || (status === 'connected' && match.chess.turn() === session.color))
   const current =
     review === null ? match : restore({ ...match.snapshot(), moves: match.moves.slice(0, review) })
-  board.show(current.chess, flipped, enabled)
+  board.show(current.chess, flipped, enabled, current.details.at(-1))
   for (const [id, c] of [
     ['top', flipped ? 'w' : 'b'],
     ['bottom', flipped ? 'b' : 'w'],
   ]) {
     const name = online && session.color ? (c === session.color ? 'Вы' : 'Соперник') : side(c)
-    $(id).innerHTML = player(c, name, current.chess)
+    $(id).innerHTML = player(c, name, current.details)
   }
   clocks()
   $('panel').innerHTML = inLobby
     ? lobby()
     : active
-      ? gamePanel(match, session, review ?? match.moves.length, status === 'connected', rematch)
+      ? gamePanel(
+          match,
+          session,
+          review ?? match.moves.length,
+          status === 'connected',
+          rematch,
+          !!pending?.before,
+        )
       : setup(options)
   const list = document.querySelector('.history')
   if (list)

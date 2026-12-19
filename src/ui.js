@@ -129,14 +129,14 @@ const reasons = {
   timeoutDraw: 'Время вышло, материала для мата нет',
 }
 
-export function gamePanel(match, session, position, connected, rematch) {
+export function gamePanel(match, session, position, connected, rematch, confirming) {
   const { chess, result, moves, offer } = match
   const local = session.role === 'local'
   const color = session.color
   let heading = side(chess.turn()) + ' ходят'
   if (!local) heading = color === chess.turn() ? 'Ваш ход' : 'Ход соперника'
   if (result) heading = result.winner ? 'Победили ' + side(result.winner).toLowerCase() : 'Ничья'
-  const history = chess.history()
+  const history = match.details.map((m) => m.san)
   let rows = ''
   for (let i = 0; i < history.length; i += 2) {
     rows +=
@@ -156,6 +156,7 @@ export function gamePanel(match, session, position, connected, rematch) {
         ? (result.winner === 'w' ? 'Чёрные' : 'Розовые') + ' сдались'
         : reasons[result.reason]
   else if (chess.inCheck()) info += ' · Шах'
+  if (confirming) info = 'Отправляем ход…'
   let actions = ''
   if (result) {
     actions =
@@ -197,9 +198,8 @@ export function gamePanel(match, session, position, connected, rematch) {
   )
 }
 
-export function player(color, name, chess) {
-  const captures = chess
-    .history({ verbose: true })
+export function player(color, name, details) {
+  const captures = details
     .filter((m) => m.captured && m.color === color)
     .map((m) => piece(m.captured, color === 'w' ? 'b' : 'w'))
     .join('')

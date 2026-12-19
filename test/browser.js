@@ -95,10 +95,69 @@ try {
   console.log('Connected both players')
   await move(guest, 'e7e5', true)
   assert.equal(await guest.locator('.history button').count(), 0)
+  if (process.env.DROP_STATE) {
+    // Drop the first relay update on both paths after the host moves.
+    await host.evaluate(() => {
+      const original = WebSocket.prototype.send
+      let until = 0
+      document.addEventListener(
+        'pointerdown',
+        (e) => {
+          if (e.target.closest('[data-square="e4"]')) until = performance.now() + 400
+        },
+        true,
+      )
+      WebSocket.prototype.send = function (data) {
+        if (performance.now() >= until) original.call(this, data)
+      }
+    })
+  }
   await move(host, 'e2e4')
+  if (process.env.DROP_STATE) await square(guest, 'e4').locator('.piece.w').waitFor({ timeout: 5000 })
   await heading(guest, 'Ваш ход')
+  // Hold outgoing packets without slowing down the UI. Measure from the second tap.
+  await guest.evaluate(
+    (delay) => {
+      for (const transport of [RTCDataChannel, WebSocket]) {
+        const original = transport.prototype.send
+        transport.prototype.send = function (data) {
+          if (!delay) return original.call(this, data)
+          setTimeout(() => {
+            if (this.readyState === 'open' || this.readyState === 1) original.call(this, data)
+          }, delay)
+        }
+      }
+      const board = document.querySelector('#board')
+      board.addEventListener(
+        'pointerdown',
+        (e) => {
+          if (e.target.closest('[data-square="e5"]')) window.tapped = performance.now()
+        },
+        true,
+      )
+      const observer = new MutationObserver(() => {
+        if (board.querySelector('[data-square="e5"] .piece.b')) {
+          window.elapsed = performance.now() - window.tapped
+          observer.disconnect()
+        }
+      })
+      observer.observe(board, { subtree: true, childList: true })
+    },
+    Number(process.env.GUEST_DELAY || 0),
+  )
   await move(guest, 'e7e5', true)
+  await square(guest, 'e5').locator('.piece.b').waitFor()
+  const elapsed = await guest.evaluate(() => Math.round(window.elapsed))
+  console.log('Guest tap to board update:', elapsed, 'ms')
+  if (process.env.GUEST_DELAY) assert.ok(elapsed < 250, 'Guest waited for a network round trip')
   await heading(host, 'Ваш ход')
+  await guest.waitForFunction(
+    () => JSON.parse(sessionStorage.getItem('gambit.game')).state.moves.length === 2,
+  )
+  assert.deepEqual(
+    await host.evaluate(() => JSON.parse(sessionStorage.getItem('gambit.game')).state.moves),
+    ['e2e4', 'e7e5'],
+  )
   await guest.reload()
   await guest.locator('.game-info').filter({ hasText: 'Онлайн' }).waitFor()
   await square(guest, 'e5').locator('.piece.b').waitFor()

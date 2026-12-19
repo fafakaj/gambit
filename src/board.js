@@ -23,13 +23,12 @@ export class Board {
     })
   }
 
-  show(chess, flipped, enabled) {
+  show(chess, flipped, enabled, last) {
     this.cancel()
     this.chess = chess
     this.enabled = enabled
     this.selected = null
     const checked = chess.inCheck()
-    const last = chess.history({ verbose: true }).at(-1)
     const cells = []
     for (let i = 0; i < 64; i++) {
       const index = flipped ? 63 - i : i
