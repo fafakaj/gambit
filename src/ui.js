@@ -1,5 +1,6 @@
 import {
   createElement,
+  PawPrint,
   ArrowDownUp,
   Volume2,
   VolumeX,
@@ -35,6 +36,7 @@ import { piece, avatar } from './art.js'
 
 export const $ = (id) => document.getElementById(id)
 const icons = {
+  PawPrint,
   ArrowDownUp,
   Volume2,
   VolumeX,
@@ -69,7 +71,7 @@ const icons = {
 export const icon = (name) =>
   createElement(icons[name], { width: 21, height: 21, 'stroke-width': 1.9, 'aria-hidden': 'true' })
     .outerHTML
-export const side = (c) => (c === 'w' ? 'Белые' : 'Чёрные')
+export const side = (c) => (c === 'w' ? 'Розовые' : 'Чёрные')
 export const controls = [
   [60, 0, 'Zap'],
   [180, 0, 'Zap'],
@@ -151,7 +153,7 @@ export function gamePanel(match, session, position, connected, rematch) {
   if (result)
     info =
       result.reason === 'resign'
-        ? (result.winner === 'w' ? 'Чёрные' : 'Белые') + ' сдались'
+        ? (result.winner === 'w' ? 'Чёрные' : 'Розовые') + ' сдались'
         : reasons[result.reason]
   else if (chess.inCheck()) info += ' · Шах'
   let actions = ''

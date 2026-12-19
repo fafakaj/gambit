@@ -3,7 +3,7 @@ import './style.css'
 import { Match, restore, opposite } from './game.js'
 import { Room } from './room.js'
 import { Board } from './board.js'
-import { piece } from './art.js'
+import { piece, guide, roles } from './art.js'
 import {
   $,
   icon,
@@ -38,7 +38,14 @@ const board = new Board(
       'Превращение пешки',
       '<div class="promotions">' +
         ['q', 'r', 'b', 'n']
-          .map((type, i) => button(type, piece(type, color), '', ['Ферзь', 'Ладья', 'Слон', 'Конь'][i]))
+          .map((type) =>
+            button(
+              type,
+              piece(type, color) + '<span>' + roles[type][0] + '</span>',
+              '',
+              roles[type].join(' · '),
+            ),
+          )
           .join('') +
         '</div>',
       choose,
@@ -77,6 +84,7 @@ $('sound').onclick = () => {
   soundButton()
 }
 for (const [id, image] of [
+  ['guide', 'PawPrint'],
   ['flip', 'ArrowDownUp'],
   ['settings', 'Settings'],
   ['help', 'CircleHelp'],
@@ -84,6 +92,7 @@ for (const [id, image] of [
   $(id).innerHTML = icon(image)
   $(id).setAttribute('aria-label', $(id).title)
 }
+$('guide').onclick = () => dialog('Фигуры', guide())
 $('flip').onclick = () => {
   flipped = !flipped
   render()
@@ -322,7 +331,7 @@ function lobby() {
     (ready ? 'Ждём соперника' : 'Подключение…') +
     '</h1>' +
     (waiting
-      ? `<p>Вы играете за ${session.color === 'w' ? 'белых' : 'чёрных'}. Время — ${timeLabel(match.seconds, match.increment)}. Отправьте ссылку другу и оставьте вкладку открытой.</p>
+      ? `<p>Вы играете за ${session.color === 'w' ? 'розовых' : 'чёрных'}. Время — ${timeLabel(match.seconds, match.increment)}. Отправьте ссылку другу и оставьте вкладку открытой.</p>
       <input id="url" aria-label="Ссылка на партию" readonly value="${link()}">${button('copy', icon('Copy') + 'Скопировать ссылку', 'primary')}`
       : '<p>Проверьте, что у создателя партии открыта вкладка с игрой.</p>') +
     (status === 'reconnecting' ? '<p>Связь прервалась. Повторяем попытку…</p>' : '') +

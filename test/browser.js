@@ -32,6 +32,25 @@ const heading = (page, name) => page.locator('h1').filter({ hasText: name }).wai
 
 try {
   const local = await open(base)
+  const lineup = { a1: 'r', b1: 'n', c1: 'b', d1: 'q', e1: 'k', a2: 'p' }
+  assert.equal(await local.locator('#board img.piece').count(), 32)
+  for (const [pos, role] of Object.entries(lineup)) {
+    for (const color of ['b', 'w']) {
+      const field = color === 'w' ? pos : pos[0] + (9 - Number(pos[1]))
+      const image = square(local, field).locator('img.piece.' + color)
+      assert.equal(await image.getAttribute('data-role'), role)
+      assert.ok(
+        await image.evaluate(async (img) => {
+          await img.decode()
+          return img.naturalWidth > 0
+        }),
+      )
+    }
+  }
+  await local.locator('#guide').click()
+  assert.equal(await local.locator('#modal .piece').count(), 12)
+  await local.keyboard.press('Escape')
+  console.log('Both sets loaded in the right positions and guide opened')
   await btn(local, 'mode-local')
   await btn(local, 'color-w')
   await btn(local, 'time-5')
@@ -45,9 +64,9 @@ try {
   await local.reload()
   await heading(local, 'Победили чёрные')
   await btn(local, 'ply-0')
-  await square(local, 'd8').locator('svg').waitFor()
+  await square(local, 'd8').locator('.piece').waitFor()
   await btn(local, 'again')
-  await heading(local, 'Белые ходят')
+  await heading(local, 'Розовые ходят')
   await local.close()
   console.log('Local drag, mate, reload, history and rematch passed')
   const host = await open(base)
@@ -67,7 +86,7 @@ try {
   await heading(host, 'Ваш ход')
   await guest.reload()
   await guest.locator('.game-info').filter({ hasText: 'Онлайн' }).waitFor()
-  await square(guest, 'e5').locator('svg.b').waitFor()
+  await square(guest, 'e5').locator('.piece.b').waitFor()
   await move(host, 'g1f3')
   await heading(guest, 'Ваш ход')
   console.log('Two-way moves, touch, turn restrictions and guest reconnect passed')
@@ -84,7 +103,7 @@ try {
   await heading(host, 'Ваш ход')
   await btn(host, 'resign')
   await btn(host, 'yes')
-  await heading(guest, 'Победили белые')
+  await heading(guest, 'Победили розовые')
   assert.deepEqual(errors, [])
   console.log('Host reconnect, draw, rematch with reversed colours and resignation passed')
 } catch (error) {

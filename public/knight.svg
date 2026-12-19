@@ -1,5 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
-  <path fill="#80dfbb" d="M5 42L7 36H42L44 42ZM9 33Q10 29 18 25Q24 22 23 17L17 22L10 26L4 21L14 10L16 3L21 7L28 2L29 7Q44 10 41 33Z"/>
+  <linearGradient id="metal" x2="0" y2="1">
+    <stop stop-color="#fff5fb"/><stop offset=".45" stop-color="#ffacdb"/>
+    <stop offset=".51" stop-color="#9d507d"/><stop offset=".79" stop-color="#ffd1eb"/>
+    <stop offset="1" stop-color="#fb85c6"/>
+  </linearGradient>
+  <path fill="url(#metal)" d="M5 42L7 36H42L44 42ZM9 33Q10 29 18 25Q24 22 23 17L17 22L10 26L4 21L14 10L16 3L21 7L28 2L29 7Q44 10 41 33Z"/>
   <circle cx="16" cy="14" r="1.8" fill="#17191e"/>
   <path d="M27 10Q38 16 35 30Q34 16 27 10" fill="#17191e"/>
 </svg>

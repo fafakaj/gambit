@@ -1,6 +1,5 @@
-import { piece } from './art.js'
+import { piece, roles } from './art.js'
 
-const labels = { p: 'Пешка', n: 'Конь', b: 'Слон', r: 'Ладья', q: 'Ферзь', k: 'Король' }
 const files = 'abcdefgh'
 
 export class Board {
@@ -38,12 +37,14 @@ export class Board {
         y = Math.floor(index / 8)
       const square = files[x] + (8 - y)
       const p = chess.get(square)
-      const name = p ? labels[p.type] + (p.color === 'w' ? ' белых' : ' чёрных') : ''
+      const name = p
+        ? roles[p.type][0] + (p.color === 'w' ? ' розовых' : ' чёрных') + ' · ' + roles[p.type][1]
+        : ''
       const classes = ['cell', (x + y) % 2 ? 'dark' : 'light']
       if (last && [last.from, last.to].includes(square)) classes.push('last')
       if (checked && p?.type === 'k' && p.color === chess.turn()) classes.push('check')
       if (enabled && p?.color === chess.turn()) classes.push('movable')
-      cells.push(`<button class="${classes.join(' ')}" data-square="${square}" aria-label="${square} ${name}">
+      cells.push(`<button class="${classes.join(' ')}" data-square="${square}" aria-label="${square} ${name}" ${p ? `title="${name}"` : ''}>
         ${p ? piece(p.type, p.color) : ''}${i % 8 === 0 ? '<span class="rank">' + square[1] + '</span>' : ''}
         ${i >= 56 ? '<span class="file">' + square[0] + '</span>' : ''}</button>`)
     }
@@ -102,7 +103,7 @@ export class Board {
     const d = this.drag
     if (!d || !e.isPrimary || (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5 && !d.ghost)) return
     if (!d.ghost) {
-      d.ghost = d.cell.querySelector('svg').cloneNode(true)
+      d.ghost = d.cell.querySelector('.piece').cloneNode(true)
       d.ghost.classList.add('ghost')
       d.ghost.style.width = d.cell.offsetWidth + 'px'
       document.body.append(d.ghost)
